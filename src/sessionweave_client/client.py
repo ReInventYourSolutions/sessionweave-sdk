@@ -1376,11 +1376,13 @@ class SessionWeaveClient:
     async def composition_report(
         self, composition_id: str, *, token: str | None = None
     ) -> dict[str, Any]:
-        """The delivered report: ``{"text", "seq", "sha256", "partial"}``."""
+        """The delivered report: ``{"text", "content", "seq", "sha256", "partial"}``
+        (``content`` = the exact bytes, which ``sha256`` covers)."""
         r = await self._http.get(_cpath(composition_id, "report"), headers=self._op_headers(token))
         _raise_for_status(r)
         return {
             "text": r.text,
+            "content": r.content,
             "seq": int(r.headers["x-report-seq"]),
             "sha256": r.headers["x-report-sha256"],
             "partial": r.headers["x-report-partial"].lower() == "true",

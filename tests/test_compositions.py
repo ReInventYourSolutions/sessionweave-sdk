@@ -111,7 +111,8 @@ async def test_composition_report_reads_headers() -> None:
             "X-Report-Sha256": "ab" * 32, "X-Report-Partial": "true"})
     async with _client(seen, response=resp) as c:
         out = await c.composition_report(CID, token="t")
-    assert out == {"text": "# Report\nhé", "seq": 2, "sha256": "ab" * 32, "partial": True}
+    assert out == {"text": "# Report\nhé", "content": "# Report\nhé".encode(), "seq": 2,
+                   "sha256": "ab" * 32, "partial": True}
     assert seen[0].url.path == f"/v1/compositions/{CID}/report"
     assert seen[0].headers["authorization"] == "Bearer t"
 
