@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, quote, urlparse, urlunparse
 
 import httpx
@@ -131,6 +132,75 @@ def _bearer(token: str) -> dict[str, str]:
 def _json_or_none(r: httpx.Response) -> Any:
     """Parsed JSON body, or ``None`` for an empty (204) response."""
     return None if r.status_code == 204 or not r.content else r.json()
+
+_COMPOSITION_ID = re.compile(r"^cmp_[0-9a-f]{16}$")
+CompositionOrderKind = Literal["note", "redirect", "halt", "continue"]
+_Call = tuple[str, str, "dict[str, Any] | None"]
+
+
+def _cmp(composition_id: str) -> str:
+    """A composition id as a URL path segment; ``ValueError`` if malformed."""
+    if not isinstance(composition_id, str) or not _COMPOSITION_ID.fullmatch(composition_id):
+        raise ValueError("composition_id must look like cmp_ followed by 16 hex characters")
+    return composition_id
+
+
+def _cpath(composition_id: str, *segments: str) -> str:
+    return _lk_path(f"/v1/compositions/{_cmp(composition_id)}", *segments)
+
+
+def _wait_param(wait: float | None) -> str | None:
+    if wait is None:
+        return None
+    if isinstance(wait, bool) or not 0 <= wait <= 30:
+        raise ValueError("wait must be a number of seconds from 0 to 30")
+    return f"{wait:.3f}".rstrip("0").rstrip(".")
+
+
+def _clean(**kw: Any) -> dict[str, Any]:
+    return {k: v for k, v in kw.items() if v is not None}
+
+
+def _answer_call(cid: str, question_id: str, answer: str | None, option: int | None) -> _Call:
+    if answer is None and option is None:
+        raise ValueError("answer_question needs answer= or option=")
+    return "POST", _cpath(cid, "questions", question_id, "answer"), _clean(
+        answer=answer, option=option
+    )
+
+
+def _extend_call(cid: str, add_s: int) -> _Call:
+    return "POST", _cpath(cid, "extend"), {"add_s": add_s}
+
+
+def _update_call(cid: str, changes: dict[str, Any]) -> _Call:
+    return "PATCH", _cpath(cid), changes
+
+
+def _pause_call(cid: str, verb: str) -> _Call:
+    return "POST", _cpath(cid, verb), None
+
+
+def _stop_call(cid: str, launch_id: str, reason: str | None) -> _Call:
+    return "POST", _cpath(cid, "members", launch_id, "stop"), _clean(reason=reason)
+
+
+def _restart_call(cid: str, launch_id: str, task: str | None) -> _Call:
+    return "POST", _cpath(cid, "members", launch_id, "restart"), _clean(task=task)
+
+
+def _replace_call(
+    cid: str, launch_id: str, launcher_key: str, profile_id: str, task: str | None
+) -> _Call:
+    return "POST", _cpath(cid, "members", launch_id, "replace"), _clean(
+        launcher_key=launcher_key, profile_id=profile_id, task=task
+    )
+
+
+def _order_call(
+    cid: str, kind: CompositionOrderKind, target: str, message: str | None
+) -> _Call:
+    return "POST", _cpath(cid, "orders"), _clean(kind=kind, target=target, message=message)
 
 
 def _parse_invite(link: str) -> tuple[str, str, str, str]:
@@ -442,11 +512,13 @@ class Participant:
         profile_id: str | None = None,
         domain: str | None = None,
         role: str | None = None,
+        launcher_key: str | None = None,
     ) -> dict[str, Any]:
         """Ask a launcher to start an agent for ``task`` (the session's
         coordinator; the REST route also accepts the creator/admin credential).
 
-        Select either ``launcher_id`` + ``profile_id`` or ``domain`` + ``role``.
+        Select either ``launcher_id`` + ``profile_id``, ``launcher_key`` +
+        ``profile_id`` (a machine's stable key, broker 0.38.0+) or ``domain`` + ``role``.
         Returns ``{launch_id, status, launcher_id, machine, owner, own}``. The
         agent joins by itself (``participant.joined``) and, when the task is
         done, sends its result to the coordinator as a command
@@ -458,6 +530,7 @@ class Participant:
             ("profile_id", profile_id),
             ("domain", domain),
             ("role", role),
+            ("launcher_key", launcher_key),
         ):
             if val is not None:
                 body[key] = val
@@ -478,6 +551,89 @@ class Participant:
         )
         _raise_for_status(r)
         return dict(r.json())
+
+    async def _cmp_call(
+        self, call: _Call, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        method, path, body = call
+        r = await self._owner._http.request(
+            method, path, headers=self._auth, json=body, params=params
+        )
+        _raise_for_status(r)
+        return dict(r.json())
+
+    async def composition(self, composition_id: str) -> dict[str, Any]:
+        """The composition this (coordinator) participant belongs to, with
+        its participant token (broker 0.38.0+)."""
+        return await self._cmp_call(("GET", _cpath(composition_id), None))
+
+    async def deliver_report(
+        self, composition_id: str, *, partial: bool = False, finish: bool = False
+    ) -> dict[str, Any]:
+        """Tell the broker the report file is ready (coordinator only).
+        ``partial=True`` marks it incomplete; ``finish=True`` ends the
+        composition ``completed`` in either end mode. Returns
+        ``{state, report}``."""
+        return await self._cmp_call((
+            "POST", _cpath(composition_id, "report"),
+            {"session_id": self.session_id, "partial": partial, "finish": finish},
+        ))
+
+    async def ask_operator(
+        self, composition_id: str, text: str, *,
+        options: list[str] | None = None, timeout_s: int | None = None,
+    ) -> dict[str, Any]:
+        """Ask the operator a question; the answer arrives as a
+        ``composition.answer`` event. Returns ``{question_id, expires_at}``."""
+        return await self._cmp_call((
+            "POST", _cpath(composition_id, "questions"),
+            _clean(text=text, options=options, timeout_s=timeout_s),
+        ))
+
+    async def alert_operator(self, composition_id: str, level: str, text: str) -> dict[str, Any]:
+        """Raise an alert for the operator. Returns ``{alert_id}``."""
+        return await self._cmp_call((
+            "POST", _cpath(composition_id, "alerts"), {"level": level, "text": text},
+        ))
+
+    async def extend(self, composition_id: str, add_s: int) -> dict[str, Any]:
+        """Extend the time limit by ``add_s`` seconds (60..3600, bounded)."""
+        return await self._cmp_call(_extend_call(composition_id, add_s))
+
+    async def update_composition(self, composition_id: str, **changes: Any) -> dict[str, Any]:
+        """Change ``goal`` and/or ``expected`` (the coordinator may not touch ``end``)."""
+        return await self._cmp_call(_update_call(composition_id, changes))
+
+    async def pause(self, composition_id: str) -> dict[str, Any]:
+        return await self._cmp_call(_pause_call(composition_id, "pause"))
+
+    async def resume(self, composition_id: str) -> dict[str, Any]:
+        return await self._cmp_call(_pause_call(composition_id, "resume"))
+
+    async def stop_member(
+        self, composition_id: str, launch_id: str, *, reason: str | None = None
+    ) -> dict[str, Any]:
+        return await self._cmp_call(_stop_call(composition_id, launch_id, reason))
+
+    async def restart_member(
+        self, composition_id: str, launch_id: str, *, task: str | None = None
+    ) -> dict[str, Any]:
+        return await self._cmp_call(_restart_call(composition_id, launch_id, task))
+
+    async def replace_member(
+        self, composition_id: str, launch_id: str, *,
+        launcher_key: str, profile_id: str, task: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._cmp_call(
+            _replace_call(composition_id, launch_id, launcher_key, profile_id, task)
+        )
+
+    async def order(
+        self, composition_id: str, *, kind: CompositionOrderKind, target: str,
+        message: str | None = None,
+    ) -> dict[str, Any]:
+        """Order a member (``target``: launch id, participant id or ``"team"``)."""
+        return await self._cmp_call(_order_call(composition_id, kind, target, message))
 
     async def leave(self, *, feedback: dict[str, Any] | None = None) -> None:
         """Leave the session, optionally attaching exit ``feedback``.
@@ -1142,6 +1298,172 @@ class SessionWeaveClient:
             headers=_bearer(admin_token),
         )
         _raise_for_status(r)
+
+    # -- compositions (composed sessions, broker 0.38.0+) -------------------
+
+    def _op_headers(self, token: str | None) -> dict[str, str]:
+        tok = token or self._account_token
+        return _bearer(tok) if tok else {}
+
+    async def _comp(
+        self,
+        call: _Call,
+        token: str | None = None,
+        *,
+        params: dict[str, Any] | None = None,
+        timeout: httpx.Timeout | float | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        method, path, body = call
+        kw: dict[str, Any] = {}
+        if timeout is not None:
+            kw["timeout"] = timeout
+        r = await self._http.request(
+            method, path, headers=self._op_headers(token) if headers is None else headers,
+            json=body, params=params, **kw,
+        )
+        _raise_for_status(r)
+        return dict(r.json())
+
+    async def create_composition(
+        self,
+        definition: dict[str, Any],
+        *,
+        owner_account_id: str | None = None,
+        admin_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Start a composed session from a definition. Credential as
+        ``create_session``: the account token, or ``admin_token`` (required with
+        ``owner_account_id``); none on an open broker. Returns
+        ``{composition_id, session_id, state, coordinator_launch_id,
+        creator_token, supervisor_token, ...}``."""
+        if owner_account_id is not None and not admin_token:
+            raise ValueError("owner_account_id requires admin_token")
+        body = _clean(definition=definition, owner_account_id=owner_account_id)
+        return await self._comp(("POST", "/v1/compositions", body), admin_token)
+
+    async def composition(
+        self,
+        composition_id: str,
+        *,
+        token: str | None = None,
+        wait: float | None = None,
+        since: int | None = None,
+    ) -> dict[str, Any]:
+        """One composition. ``token`` (creator, account, admin or coordinator
+        token) overrides the account token. ``wait`` (0..30 s) with ``since=<version>``
+        long-polls for a change."""
+        params = _clean(wait=_wait_param(wait), since=since)
+        timeout = None if wait is None else httpx.Timeout(wait + 10)
+        return await self._comp(
+            ("GET", _cpath(composition_id), None), token, params=params or None, timeout=timeout
+        )
+
+    async def my_compositions(self, state: str = "live") -> dict[str, Any]:
+        """The account's compositions: ``{"compositions": [Composition]}``
+        (``state``: live, ended or all)."""
+        return await self._comp(
+            ("GET", "/v1/me/compositions", None), headers=self._account_auth(),
+            params={"state": state},
+        )
+
+    async def compositions(self, state: str = "live") -> dict[str, Any]:
+        """Open-mode compositions (never sends a credential)."""
+        return await self._comp(
+            ("GET", "/v1/compositions", None), headers={}, params={"state": state}
+        )
+
+    async def composition_report(
+        self, composition_id: str, *, token: str | None = None
+    ) -> dict[str, Any]:
+        """The delivered report: ``{"text", "seq", "sha256", "partial"}``."""
+        r = await self._http.get(_cpath(composition_id, "report"), headers=self._op_headers(token))
+        _raise_for_status(r)
+        return {
+            "text": r.text,
+            "seq": int(r.headers["x-report-seq"]),
+            "sha256": r.headers["x-report-sha256"],
+            "partial": r.headers["x-report-partial"].lower() == "true",
+        }
+
+    async def close_composition(
+        self, composition_id: str, *, token: str | None = None, grace_s: int | None = None
+    ) -> dict[str, Any]:
+        """End the session. ``grace_s`` (30..3600) first asks the coordinator for
+        a partial report; absent, it ends at once. Idempotent once ended."""
+        body = None if grace_s is None else {"grace_s": grace_s}
+        return await self._comp(("POST", _cpath(composition_id, "close"), body), token)
+
+    async def definition_template(
+        self, name: str, *, workdir: str, runtime: str = "claude", model: str | None = None
+    ) -> dict[str, Any]:
+        """A definition template (``coordinator``): ``{"definition": {...}}``. No credential."""
+        return await self._comp(
+            ("GET", _lk_path("/v1/definition-templates", name), None), headers={},
+            params=_clean(workdir=workdir, runtime=runtime, model=model),
+        )
+
+    async def answer_question(
+        self, composition_id: str, question_id: str, *,
+        answer: str | None = None, option: int | None = None, token: str | None = None,
+    ) -> dict[str, Any]:
+        """Answer the coordinator's question with free text and/or an option index."""
+        return await self._comp(_answer_call(composition_id, question_id, answer, option), token)
+
+    async def extend_composition(
+        self, composition_id: str, add_s: int, *, token: str | None = None
+    ) -> dict[str, Any]:
+        return await self._comp(_extend_call(composition_id, add_s), token)
+
+    async def update_composition(
+        self,
+        composition_id: str,
+        *,
+        goal: str | None = None,
+        expected: str | None = None,
+        end: dict[str, Any] | None = None,
+        token: str | None = None,
+    ) -> dict[str, Any]:
+        """Change goal, expected and/or the end condition (operator only for ``end``)."""
+        return await self._comp(
+            _update_call(composition_id, _clean(goal=goal, expected=expected, end=end)), token
+        )
+
+    async def pause_composition(
+        self, composition_id: str, *, token: str | None = None
+    ) -> dict[str, Any]:
+        return await self._comp(_pause_call(composition_id, "pause"), token)
+
+    async def resume_composition(
+        self, composition_id: str, *, token: str | None = None
+    ) -> dict[str, Any]:
+        return await self._comp(_pause_call(composition_id, "resume"), token)
+
+    async def stop_member(
+        self, composition_id: str, launch_id: str, *,
+        reason: str | None = None, token: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._comp(_stop_call(composition_id, launch_id, reason), token)
+
+    async def restart_member(
+        self, composition_id: str, launch_id: str, *,
+        task: str | None = None, token: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._comp(_restart_call(composition_id, launch_id, task), token)
+
+    async def replace_member(
+        self, composition_id: str, launch_id: str, *,
+        launcher_key: str, profile_id: str, task: str | None = None, token: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._comp(
+            _replace_call(composition_id, launch_id, launcher_key, profile_id, task), token
+        )
+
+    async def composition_order(
+        self, composition_id: str, *, kind: CompositionOrderKind, target: str,
+        message: str | None = None, token: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._comp(_order_call(composition_id, kind, target, message), token)
 
     async def delete_session(self, session_id: str, token: str) -> dict[str, Any]:
         """Delete a session. ``token`` is the ``creator_token`` (or the
