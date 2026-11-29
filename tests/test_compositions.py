@@ -65,13 +65,14 @@ async def test_open_mode_compositions_sends_no_credential() -> None:
     seen: list[httpx.Request] = []
     async with _client(seen, token="acct") as c:
         await c.compositions("ended")
-        await c.definition_template("coordinator", workdir="/w", model="m")
+        await c.definition_template("coordinator", workdir="/w", model="m", run_as="svc")
         await c.my_compositions()
     assert "authorization" not in seen[0].headers
     assert (seen[0].url.path, seen[0].url.params["state"]) == ("/v1/compositions", "ended")
     assert "authorization" not in seen[1].headers
     assert seen[1].url.path == "/v1/definition-templates/coordinator"
-    assert dict(seen[1].url.params) == {"workdir": "/w", "runtime": "claude", "model": "m"}
+    assert dict(seen[1].url.params) == {
+        "workdir": "/w", "runtime": "claude", "model": "m", "run_as": "svc"}
     assert (seen[2].url.path, seen[2].headers["authorization"]) == (
         "/v1/me/compositions", "Bearer acct")
     assert seen[2].url.params["state"] == "live"

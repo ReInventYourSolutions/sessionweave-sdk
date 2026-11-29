@@ -1395,12 +1395,14 @@ class SessionWeaveClient:
         return await self._comp(("POST", _cpath(composition_id, "close"), body), token)
 
     async def definition_template(
-        self, name: str, *, workdir: str, runtime: str = "claude", model: str | None = None
+        self, name: str, *, workdir: str, runtime: str = "claude",
+        model: str | None = None, run_as: str | None = None,
     ) -> dict[str, Any]:
-        """A definition template (``coordinator``): ``{"definition": {...}}``. No credential."""
+        """A definition template (``coordinator``): ``{"definition": {...}}``. No credential.
+        ``run_as`` is the OS user for a ``--root`` launcher running as root."""
         return await self._comp(
             ("GET", _lk_path("/v1/definition-templates", name), None), headers={},
-            params=_clean(workdir=workdir, runtime=runtime, model=model),
+            params=_clean(workdir=workdir, runtime=runtime, model=model, run_as=run_as),
         )
 
     async def answer_question(
