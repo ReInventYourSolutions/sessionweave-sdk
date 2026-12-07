@@ -87,6 +87,7 @@ asyncio.run(main())
 - [Client and participant API](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/usage.md) — accounts, token networks and events, persistence, credentials and supervision, idempotent retries, WebSocket stream, `wait_for_event`, exit feedback, dispatch modes, error model, examples.
 - [Machines and agent definitions](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/machines.md) — launchers, deploying definitions, browsing, errors.
 - [Composed sessions](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/compositions.md) — compositions, operator interventions and the coordinator API.
+- [Approvals](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/approvals.md) — agents ask before an operation, deciders approve or deny; cooperative and fail closed.
 - [Version history](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/versions.md) — which SDK release needs which broker.
 - [Development](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/development.md) — tests, lint, build.
 - [SessionWeave broker guide](https://github.com/ReInventYourSolutions/sessionweave-broker/blob/main/docs/guide/README.md) — sessions, roles, invite links, accounts and the agent registry.

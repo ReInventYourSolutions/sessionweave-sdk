@@ -203,6 +203,47 @@ def _order_call(
     return "POST", _cpath(cid, "orders"), _clean(kind=kind, target=target, message=message)
 
 
+_APPROVAL_ID = re.compile(r"^agr_[0-9a-f]{16}$")
+ApprovalDecision = Literal["approve", "deny"]
+ApprovalMode = Literal["definition", "auto", "always"]
+ApprovalState = Literal["pending", "all"]
+
+
+def _agr(request_id: str) -> str:
+    """An approval request id as a URL path segment; ``ValueError`` if malformed."""
+    if not isinstance(request_id, str) or not _APPROVAL_ID.fullmatch(request_id):
+        raise ValueError("request_id must look like agr_ followed by 16 hex characters")
+    return request_id
+
+
+def _choice(name: str, value: str, allowed: tuple[str, ...]) -> str:
+    if not isinstance(value, str) or value not in allowed:
+        raise ValueError(f"{name} must be one of {', '.join(allowed)}")
+    return value
+
+
+def _apath(session_id: str, *segments: str) -> str:
+    return _lk_path(f"/v1/sessions/{_seg(session_id)}/approvals", *segments)
+
+
+def _approval_list_call(session_id: str, state: str) -> tuple[_Call, dict[str, Any]]:
+    _choice("state", state, ("pending", "all"))
+    return ("GET", _apath(session_id), None), {"state": state}
+
+
+def _approval_decide_call(
+    session_id: str, request_id: str, decision: str, reason: str | None
+) -> _Call:
+    _choice("decision", decision, ("approve", "deny"))
+    return "POST", _apath(session_id, _agr(request_id), decision), _clean(reason=reason)
+
+
+def _approval_mode_call(session_id: str, launch_id: str, mode: str) -> _Call:
+    _choice("mode", mode, ("definition", "auto", "always"))
+    path = _lk_path(f"/v1/sessions/{_seg(session_id)}/launches", launch_id, "approval-mode")
+    return "PUT", path, {"mode": mode}
+
+
 def _parse_invite(link: str) -> tuple[str, str, str, str]:
     """Extract ``(session_id, join_token)`` from an invite link.
 
@@ -634,6 +675,44 @@ class Participant:
     ) -> dict[str, Any]:
         """Order a member (``target``: launch id, participant id or ``"team"``)."""
         return await self._cmp_call(_order_call(composition_id, kind, target, message))
+
+    async def request_approval(self, type: str, description: str) -> dict[str, Any]:
+        """Ask the broker for approval before an operation (launched agents
+        only). Cooperative: nothing is intercepted. Returns the request
+        object; only ``status == "approved"`` means go ahead."""
+        return await self._cmp_call(
+            ("POST", _apath(self.session_id), {"type": type, "description": description})
+        )
+
+    async def wait_approval(self, request_id: str, *, wait: float = 30) -> dict[str, Any]:
+        """Long-poll one request (``wait`` seconds, clamped to 0..30) until it
+        is no longer ``pending``. Returns the request object."""
+        w = min(30.0, max(0.0, float(wait)))
+        r = await self._owner._http.request(
+            "GET", _apath(self.session_id, _agr(request_id)), headers=self._auth,
+            params={"wait": f"{w:.3f}".rstrip("0").rstrip(".")},
+            timeout=httpx.Timeout(w + 10.0, connect=10.0),
+        )
+        _raise_for_status(r)
+        return dict(r.json())
+
+    async def approvals(self, state: str = "pending") -> dict[str, Any]:
+        """List requests and agents (``state``: ``pending`` or ``all``).
+        Deciders only. Returns ``{requests, agents}``."""
+        call, params = _approval_list_call(self.session_id, state)
+        return await self._cmp_call(call, params=params)
+
+    async def decide_approval(
+        self, request_id: str, decision: ApprovalDecision, *, reason: str | None = None
+    ) -> dict[str, Any]:
+        """Approve or deny a request (deciders only, e.g. an opted-in coordinator)."""
+        return await self._cmp_call(
+            _approval_decide_call(self.session_id, request_id, decision, reason)
+        )
+
+    async def set_approval_mode(self, launch_id: str, mode: ApprovalMode) -> dict[str, Any]:
+        """Set a launched agent's approval mode override (coordinator rules apply)."""
+        return await self._cmp_call(_approval_mode_call(self.session_id, launch_id, mode))
 
     async def leave(self, *, feedback: dict[str, Any] | None = None) -> None:
         """Leave the session, optionally attaching exit ``feedback``.
@@ -1468,6 +1547,28 @@ class SessionWeaveClient:
         message: str | None = None, token: str | None = None,
     ) -> dict[str, Any]:
         return await self._comp(_order_call(composition_id, kind, target, message), token)
+
+    async def session_approvals(
+        self, session_id: str, *, state: ApprovalState = "pending", token: str | None = None
+    ) -> dict[str, Any]:
+        """List a session's approval requests and agents (decider credential)."""
+        call, params = _approval_list_call(session_id, state)
+        return await self._comp(call, token, params=params)
+
+    async def decide_approval(
+        self, session_id: str, request_id: str, decision: ApprovalDecision, *,
+        reason: str | None = None, token: str | None = None,
+    ) -> dict[str, Any]:
+        """Approve or deny an agent's approval request."""
+        return await self._comp(
+            _approval_decide_call(session_id, request_id, decision, reason), token
+        )
+
+    async def set_approval_mode(
+        self, session_id: str, launch_id: str, mode: ApprovalMode, *, token: str | None = None
+    ) -> dict[str, Any]:
+        """Set a launched agent's approval mode: ``definition``, ``auto`` or ``always``."""
+        return await self._comp(_approval_mode_call(session_id, launch_id, mode), token)
 
     async def delete_session(self, session_id: str, token: str) -> dict[str, Any]:
         """Delete a session. ``token`` is the ``creator_token`` (or the
