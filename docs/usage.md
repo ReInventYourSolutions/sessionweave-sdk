@@ -2,7 +2,8 @@
 
 Detailed usage of `SessionWeaveClient` and `Participant`. For the overview and a
 quick start see the [README](../README.md); for machines and agent definitions see
-[machines.md](machines.md), for composed sessions [compositions.md](compositions.md).
+[machines.md](machines.md), for composed sessions [compositions.md](compositions.md), for agent approvals
+[approvals.md](approvals.md).
 
 ## Accounts
 

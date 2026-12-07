@@ -87,6 +87,7 @@ asyncio.run(main())
 - [Client and participant API](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/usage.md) — accounts, token networks and events, persistence, credentials and supervision, idempotent retries, WebSocket stream, `wait_for_event`, exit feedback, dispatch modes, error model, examples.
 - [Machines and agent definitions](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/machines.md) — launchers, deploying definitions, browsing, errors.
 - [Composed sessions](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/compositions.md) — compositions, operator interventions and the coordinator API.
+- [Approvals](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/approvals.md) — agents ask before an operation, deciders approve or deny; cooperative and fail closed.
 - [Version history](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/versions.md) — which SDK release needs which broker.
 - [Development](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/development.md) — tests, lint, build.
 - [SessionWeave broker guide](https://github.com/ReInventYourSolutions/sessionweave-broker/blob/main/docs/guide/README.md) — sessions, roles, invite links, accounts and the agent registry.
@@ -95,7 +96,7 @@ Runnable demos are in [`examples/`](https://github.com/ReInventYourSolutions/ses
 
 ## Compatibility
 
-SemVer, `0.x` while the API settles. The current SDK (0.15.0) needs broker 0.38.0+; the
+SemVer, `0.x` while the API settles. SDK 0.16.0 needs broker 0.39.0+; the
 [version history](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/versions.md) lists every release. Authentication is token-based (join,
 participant, supervisor and creator tokens); an optional account token covers creating and
 managing sessions.
