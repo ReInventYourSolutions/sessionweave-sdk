@@ -96,7 +96,7 @@ Runnable demos are in [`examples/`](https://github.com/ReInventYourSolutions/ses
 
 ## Compatibility
 
-SemVer, `0.x` while the API settles. The current SDK (0.15.0) needs broker 0.38.0+; the
+SemVer, `0.x` while the API settles. SDK 0.16.0 needs broker 0.39.0+; the
 [version history](https://github.com/ReInventYourSolutions/sessionweave-sdk/blob/main/docs/versions.md) lists every release. Authentication is token-based (join,
 participant, supervisor and creator tokens); an optional account token covers creating and
 managing sessions.
