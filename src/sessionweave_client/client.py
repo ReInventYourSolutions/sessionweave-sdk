@@ -1217,9 +1217,12 @@ class SessionWeaveClient:
     async def remote_send(
         self, rsid: str, text: str, *, from_rsid: str | None = None
     ) -> dict[str, Any]:
-        """Send ``text`` to a remote session as the account owner (origin ``cockpit``);
-        returns ``{"message_id"}``. ``from_rsid`` names one of your own active remote
-        sessions the message is sent on behalf of. Raises 404 ``remote_session_not_found``
+        """Send ``text`` to a remote session; returns ``{"message_id"}``. With a
+        ``remote_owner`` token it is the account owner's message (origin ``cockpit``) and
+        ``from_rsid`` optionally names one of the account's active remote sessions the
+        message is sent on behalf of. With any other account token (an agent's) it goes
+        out as a peer (origin ``peer``) and ``from_rsid`` is required: a remote session
+        that same token registered, else 403 ``permission_forbidden``. Raises 404 ``remote_session_not_found``
         for an unknown, foreign or ended ID and 409 ``remote_session_unreachable`` for an
         offline or outbound-only target."""
         body = {"text": _nonempty("text", text)}
