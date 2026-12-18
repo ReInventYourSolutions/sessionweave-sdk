@@ -15,7 +15,7 @@ client = SessionWeaveClient(base_url=url, account_token=token)
 
 listed = await client.remote_sessions()          # {"remote_sessions": [{remote_session_id, runtime, machine, online, ...}]}
 
-await client.remote_send("rs-server-a", "run the tests")   # {"message_id"}; arrives as a message from the Cockpit
+await client.remote_send("rs-server-a", "run the tests")   # {"message_id"}; a message from the Cockpit with a remote_owner token
 
 seq = 0
 while True:                                       # follow the conversation
@@ -30,8 +30,10 @@ await client.remote_permission_answer("rs-db", "req_1", "allow")   # allow | den
 ```
 
 `remote_send(rsid, text, from_rsid="rs-mine")` sends on behalf of one of your own active
-remote sessions: the target sees it as coming from that session (the origin is still the
-owner's Cockpit).
+remote sessions: the target sees it as coming from that session (with a `remote_owner` token
+the origin is still the owner's Cockpit). Any other token (an agent's) cannot send as the
+owner: its message goes out as a peer and `from_rsid` is required, naming a remote session
+that same token registered, else `permission_forbidden` (403).
 
 ## Errors
 
