@@ -1254,7 +1254,9 @@ class SessionWeaveClient:
         self, rsid: str, request_id: str, decision: RemoteDecision
     ) -> dict[str, Any]:
         """Answer a relayed permission prompt (``"allow"`` or ``"deny"``). The first
-        answer wins; a later one raises 409 ``permission_answered``."""
+        answer wins; a later one raises 409 ``permission_answered``; an expired request raises
+        409 ``permission_expired``; the token that registered a remote session (an agent's)
+        raises 403 ``permission_forbidden``: answer with another token of the account."""
         _choice("decision", decision, ("allow", "deny"))
         return await self._me(
             "POST", _rs_path(rsid, "permissions", request_id, "answer"),
