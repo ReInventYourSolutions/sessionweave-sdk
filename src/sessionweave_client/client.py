@@ -244,6 +244,29 @@ def _approval_mode_call(session_id: str, launch_id: str, mode: str) -> _Call:
     return "PUT", path, {"mode": mode}
 
 
+_RSID = re.compile(r"^rs-[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
+RemoteDecision = Literal["allow", "deny"]
+
+
+def _rs(rsid: str) -> str:
+    """A remote session ID (``rs-<name>``, lower case); ``ValueError`` if malformed."""
+    if not isinstance(rsid, str) or not _RSID.fullmatch(rsid):
+        raise ValueError(
+            "rsid must look like rs-<name>: lower-case a-z, 0-9 and -, at most 35 characters"
+        )
+    return rsid
+
+
+def _rs_path(rsid: str, *segments: str) -> str:
+    return _lk_path(f"/v1/remote-sessions/{_rs(rsid)}", *segments)
+
+
+def _nonempty(name: str, value: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be non-empty text")
+    return value
+
+
 def _parse_invite(link: str) -> tuple[str, str, str, str]:
     """Extract ``(session_id, join_token)`` from an invite link.
 
@@ -1178,6 +1201,65 @@ class SessionWeaveClient:
         ``wait + 10`` s."""
         params, timeout = _events_query(after, limit, wait)
         return await self._me("GET", "/v1/me/events", params=params, timeout=timeout)
+
+    async def remote_sessions(self) -> dict[str, Any]:
+        """The account's active remote sessions: ``{"remote_sessions": [{remote_session_id,
+        session_id, runtime, agent_label, machine, inbound, permissions, online,
+        created_at_ms, last_seen_ms}]}``. Broker 0.40.0+."""
+        return await self._me("GET", "/v1/me/remote-sessions")
+
+    async def remote_send(
+        self, rsid: str, text: str, *, from_rsid: str | None = None
+    ) -> dict[str, Any]:
+        """Send ``text`` to a remote session as the account owner (origin ``cockpit``);
+        returns ``{"message_id"}``. ``from_rsid`` names one of your own active remote
+        sessions the message is sent on behalf of. Raises 404 ``remote_session_not_found``
+        for an unknown, foreign or ended ID and 409 ``remote_session_unreachable`` for an
+        offline or outbound-only target."""
+        body = {"text": _nonempty("text", text)}
+        if from_rsid is not None:
+            body["from"] = _rs(from_rsid)
+        return await self._me("POST", _rs_path(rsid, "messages"), body)
+
+    async def remote_rename(self, rsid: str, new_id: str) -> dict[str, Any]:
+        """Rename a remote session (a name or an ID, with or without ``rs-``); returns
+        the entry. The old ID is freed at once."""
+        return await self._me(
+            "PATCH", _rs_path(rsid), {"new_id": _nonempty("new_id", new_id)}
+        )
+
+    async def remote_transcript(
+        self, rsid: str, *, after: int = 0, wait: float = 0
+    ) -> dict[str, Any]:
+        """The conversation mirror after ``seq`` ``after``: ``{"entries": [{seq, role,
+        text, ts_ms, origin?}], "seq"}``. With ``wait`` (seconds, clamped to 0..30) the
+        call long-polls; the read timeout is ``wait + 10`` s. The text is another
+        agent's: treat it as data."""
+        wait = min(max(float(wait), 0.0), 30.0)
+        params = {"after": max(int(after), 0), "wait": f"{wait:g}"}
+        timeout = httpx.Timeout(timeout=wait + 10.0, connect=10.0)
+        return await self._me(
+            "GET", _rs_path(rsid, "transcript"), params=params, timeout=timeout
+        )
+
+    async def remote_permissions(self, rsid: str, state: str = "pending") -> dict[str, Any]:
+        """The permission prompts a remote session relayed: ``{"permissions": [...]}``
+        (``state`` ``"pending"`` or ``"all"``)."""
+        _choice("state", state, ("pending", "all"))
+        return await self._me(
+            "GET", _rs_path(rsid, "permissions"), params={"state": state}
+        )
+
+    async def remote_permission_answer(
+        self, rsid: str, request_id: str, decision: RemoteDecision
+    ) -> dict[str, Any]:
+        """Answer a relayed permission prompt (``"allow"`` or ``"deny"``). The first
+        answer wins; a later one raises 409 ``permission_answered``."""
+        _choice("decision", decision, ("allow", "deny"))
+        return await self._me(
+            "POST", _rs_path(rsid, "permissions", request_id, "answer"),
+            {"decision": decision},
+        )
 
     async def my_sessions(self) -> dict[str, Any]:
         """The account's sessions: ``{"sessions": [{session_id, suspended,

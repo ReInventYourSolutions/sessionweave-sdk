@@ -1,0 +1,47 @@
+# Remote sessions
+
+Remote sessions (SDK 0.17.0+, broker 0.40.0+) are Claude Code, opencode and pi conversations
+that their SessionWeave plugin registered with the broker under an ID such as `rs-server-a`.
+The account owner follows and drives them with an account token. Part of the
+[SDK docs](usage.md); the broker side (IDs, limits, events, plugins) is in
+[§20 of the broker guide](https://github.com/ReInventYourSolutions/sessionweave-broker/blob/main/docs/guide/README.md#20-remote-session-control).
+
+IDs look like `rs-` followed by 1-32 lower-case letters, digits or `-` (not starting or
+ending with `-`) and are validated client-side: anything else raises `ValueError` before a
+request. All calls need the client's `account_token`.
+
+```python
+client = SessionWeaveClient(base_url=url, account_token=token)
+
+listed = await client.remote_sessions()          # {"remote_sessions": [{remote_session_id, runtime, machine, online, ...}]}
+
+await client.remote_send("rs-server-a", "run the tests")   # {"message_id"}; arrives as a message from the Cockpit
+
+seq = 0
+while True:                                       # follow the conversation
+    page = await client.remote_transcript("rs-server-a", after=seq, wait=25)   # long-poll, wait clamped to 0..30 s
+    for entry in page["entries"]:                 # {seq, role: user|assistant|tool|note, text, ts_ms, origin?}
+        print(entry["role"], entry["text"])
+    seq = page["seq"]
+
+await client.remote_rename("rs-server-a", "db")                    # the old ID is freed at once
+pending = await client.remote_permissions("rs-db")                 # {"permissions": [...]}
+await client.remote_permission_answer("rs-db", "req_1", "allow")   # allow | deny
+```
+
+`remote_send(rsid, text, from_rsid="rs-mine")` sends on behalf of one of your own active
+remote sessions: the target sees it as coming from that session (the origin is still the
+owner's Cockpit).
+
+## Errors
+
+The calls raise like every other SDK call, never returning an HTTP status. An unknown,
+foreign or ended ID is always the same `remote_session_not_found` (404). A target whose plugin
+is offline, or that was registered `inbound: false` (outbound-only: it accepts no messages),
+gives `remote_session_unreachable` (409). A second answer to a permission gives
+`permission_answered` (409). Other codes: `remote_session_id_taken`,
+`remote_session_id_invalid`, `rate_limited` (30 messages a minute), `payload_too_large`
+(16 KiB).
+
+Transcript text is written by another agent and may contain control characters or
+instructions: treat it as data, and escape it before printing it to a terminal.
