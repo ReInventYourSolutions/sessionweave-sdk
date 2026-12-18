@@ -39,7 +39,7 @@ The calls raise like every other SDK call, never returning an HTTP status. An un
 foreign or ended ID is always the same `remote_session_not_found` (404). A target whose plugin
 is offline, or that was registered `inbound: false` (outbound-only: it accepts no messages),
 gives `remote_session_unreachable` (409). A second answer to a permission gives
-`permission_answered` (409); one nobody answered in time (broker `SW_REMOTE_PERMISSION_TTL_S`, default 10 minutes) or that newer prompts pushed out gives `permission_expired` (409). The account token that registered a remote session (an agent's plugin token) may not answer permissions: `permission_forbidden` (403); answer with another token of the account. Other codes: `remote_session_id_taken`,
+`permission_answered` (409); one nobody answered in time (broker `SW_REMOTE_PERMISSION_TTL_S`, default 10 minutes) or that newer prompts pushed out gives `permission_expired` (409). Only a token with the `remote_owner` capability (the owner's, the Cockpit's) may answer permissions; any other is `permission_forbidden` (403). The relay admin mints such a token (`admin_create_account_token(..., remote_owner=True)`, CLI `token-create --remote-owner`); a token that has it can mint more (`create_my_token(..., remote_owner=True)`); an agent's token cannot. Other codes: `remote_session_id_taken`,
 `remote_session_id_invalid`, `rate_limited` (30 messages a minute), `payload_too_large`
 (16 KiB).
 

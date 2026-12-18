@@ -43,6 +43,18 @@ async def test_create_my_token_network_fields() -> None:
 
 
 @pytest.mark.asyncio
+async def test_remote_owner_is_sent_only_when_asked() -> None:
+    seen: list[httpx.Request] = []
+    async with _client(seen) as c:
+        await c.create_my_token("cockpit", remote_owner=True)
+        await c.admin_create_account_token("adm", "a1", "cockpit", remote_owner=True)
+        await c.admin_create_account_token("adm", "a1", "plain")
+    assert _body(seen[0]) == {"label": "cockpit", "remote_owner": True}
+    assert _body(seen[1]) == {"label": "cockpit", "remote_owner": True}
+    assert _body(seen[2]) == {"label": "plain"}
+
+
+@pytest.mark.asyncio
 async def test_my_token_networks_get_put() -> None:
     seen: list[httpx.Request] = []
     async with _client(seen) as c:

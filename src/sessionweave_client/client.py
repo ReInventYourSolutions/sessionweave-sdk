@@ -956,11 +956,17 @@ class SessionWeaveClient:
         expires_at: str | None = None,
         network_policy: str | None = None,
         approved_networks: list[str] | None = None,
+        remote_owner: bool = False,
     ) -> dict[str, Any]:
         """Mint another account token (``expires_at``: ISO 8601). The secret
         ``token`` in the response is shown once. ``network_policy`` /
-        ``approved_networks`` bind the token to networks."""
+        ``approved_networks`` bind the token to networks. ``remote_owner=True``
+        lets the new token answer remote sessions' permission prompts (the
+        Cockpit's); only a calling token that has it can grant it, else 403
+        ``permission_forbidden``."""
         body: dict[str, Any] = {"label": label}
+        if remote_owner:
+            body["remote_owner"] = True
         if expires_at is not None:
             body["expires_at"] = expires_at
         _add_networks(body, network_policy, approved_networks)
@@ -1254,9 +1260,9 @@ class SessionWeaveClient:
         self, rsid: str, request_id: str, decision: RemoteDecision
     ) -> dict[str, Any]:
         """Answer a relayed permission prompt (``"allow"`` or ``"deny"``). The first
-        answer wins; a later one raises 409 ``permission_answered``; an expired request raises
-        409 ``permission_expired``; the token that registered a remote session (an agent's)
-        raises 403 ``permission_forbidden``: answer with another token of the account."""
+        answer wins; a later one raises 409 ``permission_answered``; an expired request
+        raises 409 ``permission_expired``; a token without the ``remote_owner``
+        capability raises 403 ``permission_forbidden``."""
         _choice("decision", decision, ("allow", "deny"))
         return await self._me(
             "POST", _rs_path(rsid, "permissions", request_id, "answer"),
@@ -1359,9 +1365,13 @@ class SessionWeaveClient:
         expires_at: str | None = None,
         network_policy: str | None = None,
         approved_networks: list[str] | None = None,
+        remote_owner: bool = False,
     ) -> dict[str, Any]:
-        """Mint an account token (secret shown once)."""
+        """Mint an account token (secret shown once). ``remote_owner=True`` gives
+        it the capability to answer remote sessions' permission prompts."""
         body: dict[str, Any] = {"label": label}
+        if remote_owner:
+            body["remote_owner"] = True
         if expires_at is not None:
             body["expires_at"] = expires_at
         _add_networks(body, network_policy, approved_networks)
