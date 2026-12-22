@@ -35,6 +35,16 @@ the origin is still the owner's Cockpit). Any other token (an agent's) cannot se
 owner: its message goes out as a peer and `from_rsid` is required, naming a remote session
 that same token registered, else `permission_forbidden` (403).
 
+## Who may do what
+
+A token with `remote_owner` (the Cockpit's) controls every remote session of the account. Any
+other account token controls only the sessions it registered, and can only list the others and
+message them as a peer. So `remote_rename`, `remote_transcript` and `remote_permissions` work with
+a `remote_owner` token or with the token that registered that session; any other account token gets
+`permission_forbidden` (403). `remote_sessions` works with every account token, and
+`remote_permission_answer` only with `remote_owner`. After a token rotation the new token cannot
+act for sessions the old one registered until the plugin registers again (restart or resume).
+
 ## Errors
 
 The calls raise like every other SDK call, never returning an HTTP status. An unknown,
