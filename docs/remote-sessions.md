@@ -43,7 +43,7 @@ message them as a peer. So `remote_rename`, `remote_transcript` and `remote_perm
 a `remote_owner` token or with the token that registered that session; any other account token gets
 `permission_forbidden` (403). `remote_sessions` works with every account token, and
 `remote_permission_answer` only with `remote_owner`. After a token rotation the new token cannot
-act for sessions the old one registered until the plugin registers again (restart or resume). Revoking the registering token or disabling the account ends its remote sessions at once (reasons `token_revoked`, `account_disabled`); an expired token does within 30 seconds.
+act for sessions the old one registered until the plugin registers again (restart or resume). Revoking the registering token or disabling the account ends its remote sessions at once (reasons `token_revoked`, `account_disabled`); an expired token does within about 35 seconds.
 
 ## Errors
 
