@@ -1212,7 +1212,8 @@ class SessionWeaveClient:
         """The account's active remote sessions: ``{"remote_sessions": [{remote_session_id,
         session_id, runtime, agent_label, machine, inbound, permissions, online,
         created_at_ms, last_seen_ms}]}``. Broker 0.40.0+. Any account token may call it:
-        it lists every session of the account, not only those the token registered."""
+        it lists every session of the account, not only those the token registered
+        (``session_id`` is present only for sessions the token controls)."""
         return await self._me("GET", "/v1/me/remote-sessions")
 
     async def remote_send(
