@@ -1224,8 +1224,8 @@ class SessionWeaveClient:
         message is sent on behalf of. With any other account token (an agent's) it goes
         out as a peer (origin ``peer``) and ``from_rsid`` is required: a remote session
         that same token registered, else 403 ``permission_forbidden``. Raises 404
-        ``remote_session_not_found`` for an unknown, foreign or ended ID and 409 ``remote_session_unreachable`` for an
-        offline or outbound-only target."""
+        ``remote_session_not_found`` for an unknown, foreign or ended ID and 409
+        ``remote_session_unreachable`` for an offline or outbound-only target."""
         body = {"text": _nonempty("text", text)}
         if from_rsid is not None:
             body["from"] = _rs(from_rsid)
