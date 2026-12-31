@@ -13,6 +13,7 @@ import httpx
 import websockets
 
 from sessionweave_client.errors import SessionWeaveError, from_response
+from sessionweave_client.saved_config import load_saved_config, same_broker
 from sessionweave_client.types import (
     DeliveryMode,
     DispatchMode,
@@ -127,6 +128,14 @@ def _events_query(
 
 def _bearer(token: str) -> dict[str, str]:
     return {"authorization": f"Bearer {token}"}
+
+
+def _saved_token(base_url: str) -> str | None:
+    """The saved token, only if it was saved for the broker at ``base_url``."""
+    saved = load_saved_config()
+    if saved is None or not same_broker(base_url, saved.broker_url):
+        return None
+    return saved.account_token
 
 
 def _json_or_none(r: httpx.Response) -> Any:
@@ -831,21 +840,37 @@ class SessionWeaveClient:
         transport: httpx.AsyncBaseTransport | None = None,
         ws_connect: Callable[[str], Any] | None = None,
     ) -> None:
-        """``account_token`` (default: ``SW_ACCOUNT_TOKEN``) identifies the
-        owning account. It is sent only by ``create_session`` and the
-        ``me*`` methods - never on join, participant or management calls.
+        """``account_token`` identifies the owning account. It is sent only by
+        ``create_session`` and the account's own methods - never on join or
+        participant calls. Without it, ``SW_ACCOUNT_TOKEN`` is used, else the token
+        this machine saved (``~/.sessionweave/remote/config.json``), and that one
+        only if ``base_url`` is the broker it was saved for. An explicit value,
+        ``""`` included, never reads the file.
 
         ``transport`` replaces the httpx transport (e.g. one that pins or
         vets resolved addresses) and ``ws_connect(url)`` replaces
         ``websockets.connect`` for ``Participant.events()``; both default to
         the stock behaviour."""
         self.base_url = base_url.rstrip("/")
-        raw = account_token if account_token is not None else os.environ.get("SW_ACCOUNT_TOKEN")
+        raw = account_token
+        if raw is None:
+            raw = os.environ.get("SW_ACCOUNT_TOKEN", "").strip() or _saved_token(self.base_url)
         self._account_token = (raw or "").strip() or None
         self._http = httpx.AsyncClient(
             base_url=self.base_url, timeout=timeout, transport=transport
         )
         self._ws_connect = ws_connect
+
+    @classmethod
+    def from_saved(cls, **kwargs: Any) -> SessionWeaveClient:
+        """A client for this machine's broker: ``SW_URL``, else the saved one, else
+        the default. Takes the constructor's keyword arguments, and picks the
+        account token by the constructor's rule."""
+        url = os.environ.get("SW_URL", "").strip()
+        if not url:
+            saved = load_saved_config()
+            url = saved.broker_url if saved else DEFAULT_BASE_URL
+        return cls(url.rstrip("/").removesuffix("/mcp"), **kwargs)
 
     async def __aenter__(self) -> SessionWeaveClient:
         return self
@@ -1285,6 +1310,80 @@ class SessionWeaveClient:
         r = await self._http.get("/v1/me/sessions", headers=self._account_auth())
         _raise_for_status(r)
         return dict(r.json())
+
+    # -- device login (connect a machine by approving a link, broker 0.42.0+) --
+
+    async def _anonymous(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        r = await self._http.post(path, json=body)
+        _raise_for_status(r)
+        return dict(r.json())
+
+    async def start_device_login(
+        self,
+        *,
+        label: str | None = None,
+        hostname: str | None = None,
+        os: str | None = None,
+        runtime: str | None = None,
+        account_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Ask to connect this machine; sends no credential. Returns ``{device_code,
+        user_code, verification_url, expires_in, interval, status}``. Show the user
+        ``verification_url`` (or ``user_code``), keep ``device_code`` secret and poll
+        ``collect_device_login`` every ``interval`` seconds. With ``status``
+        ``"approved"`` (automatic activation) collect at once."""
+        body = _clean(
+            label=label, hostname=hostname, os=os, runtime=runtime, account_name=account_name
+        )
+        return await self._anonymous("/v1/device-logins", body)
+
+    async def collect_device_login(self, device_code: str) -> dict[str, Any]:
+        """Poll a request; sends no credential. Returns ``{status}`` (``"pending"``
+        with ``interval``, ``"denied"`` or ``"expired"``) or, once, ``{status:
+        "approved", token, token_id, account_id, account_name, label}``. The
+        ``token`` is a secret and is not handed over again."""
+        return await self._anonymous("/v1/device-logins/token", {"device_code": device_code})
+
+    async def lookup_device_login(self, user_code: str) -> dict[str, Any]:
+        """Who is asking with ``user_code``: ``{label, hostname, os, runtime, ip,
+        account_name, created_at, expires_at}``. The texts come from the requester.
+        Needs a ``remote_owner`` account token."""
+        return await self._me("POST", "/v1/device-logins/lookup", {"user_code": user_code})
+
+    async def approve_device_login(
+        self, user_code: str, *, label: str | None = None
+    ) -> dict[str, Any]:
+        """Connect the requesting machine to this account: ``{status, account_id,
+        account_name, label}``. Needs a ``remote_owner`` account token."""
+        body = _clean(user_code=user_code, label=label)
+        return await self._me("POST", "/v1/device-logins/approve", body)
+
+    async def deny_device_login(self, user_code: str) -> dict[str, Any]:
+        """Refuse a request. Needs a ``remote_owner`` account token."""
+        return await self._me("POST", "/v1/device-logins/deny", {"user_code": user_code})
+
+    async def admin_device_logins(self, admin_token: str) -> dict[str, Any]:
+        """The pending requests, oldest first: ``{"requests": [...]}``."""
+        return dict(await self._admin("GET", admin_token, "/v1/device-logins"))
+
+    async def admin_approve_device_login(
+        self,
+        admin_token: str,
+        user_code: str,
+        account_id: str,
+        *,
+        label: str | None = None,
+    ) -> dict[str, Any]:
+        """Connect the requesting machine to ``account_id`` (relay admin token)."""
+        body = _clean(user_code=user_code, account_id=account_id, label=label)
+        return dict(
+            await self._admin("POST", admin_token, "/v1/device-logins/approve", body)
+        )
+
+    async def admin_deny_device_login(self, admin_token: str, user_code: str) -> dict[str, Any]:
+        """Refuse a request (relay admin token)."""
+        body = {"user_code": user_code}
+        return dict(await self._admin("POST", admin_token, "/v1/device-logins/deny", body))
 
     async def _admin(
         self,

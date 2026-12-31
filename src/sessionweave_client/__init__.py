@@ -35,6 +35,11 @@ from sessionweave_client.errors import (
     ValidationError,
     WaitAlreadyInFlightError,
 )
+from sessionweave_client.saved_config import (
+    SavedConfig,
+    load_saved_config,
+    same_broker,
+)
 from sessionweave_client.types import (
     Event,
     OrderKind,
@@ -42,7 +47,7 @@ from sessionweave_client.types import (
     WaitForEventResult,
 )
 
-__version__ = "0.17.0"
+__version__ = "0.18.0"
 
 __all__ = [
     "AlreadyRespondedError",
@@ -58,6 +63,7 @@ __all__ = [
     "ParticipantRemovedError",
     "PermissionDeniedError",
     "PersistenceFailedError",
+    "SavedConfig",
     "SessionInfo",
     "SessionNotFoundError",
     "SessionWeaveClient",
@@ -67,4 +73,6 @@ __all__ = [
     "WaitAlreadyInFlightError",
     "WaitForEventResult",
     "__version__",
+    "load_saved_config",
+    "same_broker",
 ]
