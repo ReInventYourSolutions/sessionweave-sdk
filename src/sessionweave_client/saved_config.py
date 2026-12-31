@@ -24,7 +24,8 @@ class SavedConfig:
 
 def load_saved_config(home: Path | None = None) -> SavedConfig | None:
     """The saved file under ``home`` (default: the user's), or ``None`` when it is
-    missing, unreadable, not valid JSON or lacks a field. Never raises."""
+    missing, unreadable, not valid JSON, lacks a field or holds a token that is not
+    printable ASCII without spaces. Never raises."""
     try:
         path = (home or Path.home()) / ".sessionweave" / "remote" / "config.json"
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -35,9 +36,12 @@ def load_saved_config(home: Path | None = None) -> SavedConfig | None:
     url, token = data.get("broker_url"), data.get("account_token")
     if not isinstance(url, str) or not isinstance(token, str):
         return None
-    if not url.strip() or not token.strip():
+    url, token = url.strip(), token.strip()
+    # Printable ASCII without spaces: anything else is rejected by the HTTP
+    # library with an error that quotes the whole header, token included.
+    if not url or not token or not all("!" <= c <= "~" for c in token):
         return None
-    return SavedConfig(url.strip(), token.strip())
+    return SavedConfig(url, token)
 
 
 def _origin(url: str) -> tuple[str, bytes, int, bytes] | None:

@@ -69,6 +69,9 @@ def test_non_utf8_file_is_none(home: Path) -> None:
         '{"broker_url": "https://saved.example", "account_token": "  "}',
         '{"broker_url": "https://saved.example", "account_token": 7}',
         '{"broker_url": null, "account_token": "swa_saved"}',
+        '{"broker_url": "https://saved.example", "account_token": "swa_FAKE\\nx"}',
+        '{"broker_url": "https://saved.example", "account_token": "swa_FAKE x"}',
+        '{"broker_url": "https://saved.example", "account_token": "swa_FAKE\\u00e9"}',
     ],
 )
 def test_broken_file_is_none(home: Path, text: str) -> None:

@@ -958,7 +958,8 @@ class SessionWeaveClient:
     def _account_auth(self) -> dict[str, str]:
         if not self._account_token:
             raise ValueError(
-                "account_token is not set (pass account_token= or set SW_ACCOUNT_TOKEN)"
+                "account_token is not set (pass account_token= or set SW_ACCOUNT_TOKEN; "
+                "a token saved on this machine is used only for the broker it was saved for)"
             )
         return _bearer(self._account_token)
 
