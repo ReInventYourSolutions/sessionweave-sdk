@@ -8,11 +8,12 @@ quick start see the [README](../README.md); for machines and agent definitions s
 ## Accounts
 
 An account owns sessions and holds account tokens. Pass one as
-`SessionWeaveClient(account_token=...)` or set `SW_ACCOUNT_TOKEN` (pass `account_token=""` to ignore the
-environment variable); it is
-sent only by `create_session` (the session becomes the account's) and the
-`me*` methods. Joining never needs it, and it is never sent on join,
-participant or management calls.
+`SessionWeaveClient(account_token=...)` or set `SW_ACCOUNT_TOKEN`. Without either, a client
+may now send the token saved on this machine, only to the broker it was saved for (see
+[device-login.md](device-login.md)). Pass `account_token=""` to ignore both. The token is used by
+`create_session` (the session becomes the account's), the account's own methods (`me*`, remote
+sessions, device login approval) and, where no other credential is passed, composition and approval
+management. Joining never needs it, and it is never sent on join or participant calls.
 
 ```python
 async with SessionWeaveClient(account_token="...") as client:
